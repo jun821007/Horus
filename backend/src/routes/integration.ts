@@ -4,6 +4,7 @@ import { config } from '../config.js'
 import { normalizeTrackingNumber } from '../lib/carrier.js'
 import { formatError } from '../lib/errors.js'
 import { getSupabase } from '../lib/supabase.js'
+import { applyTrackingReport, listTrackingQueue } from '../services/shipping.js'
 
 /** 給單號分類工具後端讀取的唯讀接口（不走登入 cookie，改用共用密鑰） */
 export const integrationRouter = Router()
@@ -60,6 +61,50 @@ integrationRouter.get('/tracking-status', async (req, res) => {
       arrived_at: r.arrived_at ?? null,
     }))
     res.json({ ok: true, count: items.length, items })
+  } catch (e) {
+    res.status(500).json({ ok: false, error: formatError(e) })
+  }
+})
+
+/** 家裡主機背景查物流：取得待查清單（運輸中，last_check_date 由舊到新） */
+integrationRouter.get('/tracking-queue', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  const secret = config.orderToolHorusReadSecret
+  if (!secret) {
+    return res.status(503).json({ ok: false, error: 'NOT_CONFIGURED' })
+  }
+  if (!bearerMatches(req, secret)) {
+    return res.status(401).json({ ok: false, error: 'UNAUTHORIZED' })
+  }
+
+  try {
+    const limit = Number(typeof req.query.limit === 'string' ? req.query.limit : 100)
+    const items = await listTrackingQueue(Number.isFinite(limit) ? limit : 100)
+    res.json({ ok: true, count: items.length, items })
+  } catch (e) {
+    res.status(500).json({ ok: false, error: formatError(e) })
+  }
+})
+
+/** 家裡主機背景查物流：回報查詢結果，主控台負責存狀態、到貨提醒與推播 */
+integrationRouter.post('/tracking-report', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  const secret = config.orderToolHorusReadSecret
+  if (!secret) {
+    return res.status(503).json({ ok: false, error: 'NOT_CONFIGURED' })
+  }
+  if (!bearerMatches(req, secret)) {
+    return res.status(401).json({ ok: false, error: 'UNAUTHORIZED' })
+  }
+
+  const results = (req.body as { results?: unknown } | undefined)?.results
+  if (!Array.isArray(results)) {
+    return res.status(400).json({ ok: false, error: 'results must be an array' })
+  }
+
+  try {
+    const summary = await applyTrackingReport(results)
+    res.json({ ok: true, ...summary })
   } catch (e) {
     res.status(500).json({ ok: false, error: formatError(e) })
   }
