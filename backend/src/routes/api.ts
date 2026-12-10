@@ -22,6 +22,7 @@ import { isVisibleUnreadReminder } from '../services/reminders.js'
 import { deletePushSubscription, getVapidPublicKey, upsertPushSubscription } from '../lib/web-push.js'
 import { requireAuth } from '../middleware/requireAuth.js'
 import { authRouter } from './auth.js'
+import { integrationRouter } from './integration.js'
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024 } })
 
@@ -32,6 +33,9 @@ apiRouter.get('/health', (_req, res) => {
 })
 
 apiRouter.use('/auth', authRouter)
+
+/** 單號分類工具唯讀貨態（Bearer 密鑰驗證，需在 requireAuth 之前） */
+apiRouter.use('/integration', integrationRouter)
 
 apiRouter.use(requireAuth)
 
