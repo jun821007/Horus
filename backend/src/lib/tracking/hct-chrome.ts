@@ -147,23 +147,97 @@ function launchChrome(): void {
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-session-crashed-bubble',
+    '--disable-background-timer-throttling',
+    '--disable-renderer-backgrounding',
+    '--disable-backgrounding-occluded-windows',
+    '--window-position=-32000,-32000',
+    '--window-size=1100,800',
+    '--start-minimized',
     SEARCH_URL,
   ]
-  spawn(CHROME_EXE, args, { detached: true, stdio: 'ignore' }).unref()
+  spawn(CHROME_EXE, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+}
+
+async function runHiddenPs(command: string): Promise<string> {
+  return new Promise((resolve) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-Command', command], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    })
+    let out = ''
+    child.stdout?.on('data', (chunk) => {
+      out += String(chunk)
+    })
+    child.on('exit', () => resolve(out.trim()))
+    child.on('error', () => resolve(''))
+  })
+}
+
+let restoreForegroundHwnd = ''
+
+async function captureForeground(): Promise<void> {
+  restoreForegroundHwnd = await runHiddenPs(`
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class HctFg {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+}
+"@
+[HctFg]::GetForegroundWindow().ToInt64()
+`)
+}
+
+async function hideHctChrome(): Promise<void> {
+  const restore = restoreForegroundHwnd && /^\d+$/.test(restoreForegroundHwnd) ? restoreForegroundHwnd : '0'
+  const ps = `
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class HctWin {
+  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lp);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint procId);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int X, int Y, int cx, int cy, uint flags);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  public static void HidePids(int[] pids, long restoreHwnd) {
+    EnumWindows((hWnd, lp) => {
+      uint procId;
+      GetWindowThreadProcessId(hWnd, out procId);
+      if (Array.IndexOf(pids, (int)procId) >= 0) {
+        int ex = GetWindowLong(hWnd, -20);
+        SetWindowLong(hWnd, -20, (ex | 0x80) & ~0x40000);
+        SetWindowPos(hWnd, IntPtr.Zero, -32000, -32000, 0, 0, 0x0015);
+        ShowWindow(hWnd, 0);
+      }
+      return true;
+    }, IntPtr.Zero);
+    if (restoreHwnd != 0) SetForegroundWindow(new IntPtr(restoreHwnd));
+  }
+}
+"@
+$procIds = @(Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine -match 'horus-home-tracking[\\\\/]chrome-hct(?!-)' } | ForEach-Object { [int]$_.ProcessId })
+if ($procIds.Count -gt 0) { [HctWin]::HidePids($procIds, ${restore}) }
+`
+  await runHiddenPs(ps)
+}
+
+export async function shutdownHctChrome(): Promise<void> {
+  await stopHungChrome()
 }
 
 async function stopHungChrome(): Promise<void> {
   const ps = `Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine -match 'horus-home-tracking[\\\\/]chrome-hct(?!-)' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`
-  await new Promise<void>((resolve) => {
-    const child = spawn('powershell.exe', ['-NoProfile', '-Command', ps], { stdio: 'ignore', windowsHide: true })
-    child.on('exit', () => resolve())
-    child.on('error', () => resolve())
-  })
+  await runHiddenPs(ps)
   await sleep(1000)
 }
 
 async function waitUntilPageReady(tries: number): Promise<boolean> {
   for (let i = 0; i < tries; i++) {
+    await hideHctChrome()
     if (await pageReady()) return true
     await sleep(500)
   }
@@ -171,13 +245,25 @@ async function waitUntilPageReady(tries: number): Promise<boolean> {
 }
 
 async function ensureChrome(): Promise<void> {
-  if (await pageReady()) return
+  if (await pageReady()) {
+    await hideHctChrome()
+    return
+  }
   if (await debugReady()) {
-    if (await waitUntilPageReady(10)) return
+    if (await waitUntilPageReady(10)) {
+      await hideHctChrome()
+      return
+    }
     await stopHungChrome()
   }
+  await captureForeground()
   launchChrome()
-  if (await waitUntilPageReady(40)) return
+  if (await waitUntilPageReady(40)) {
+    await hideHctChrome()
+    restoreForegroundHwnd = ''
+    return
+  }
+  restoreForegroundHwnd = ''
   throw new Error('新竹查詢失敗：Chrome 沒有開起來')
 }
 
@@ -202,6 +288,7 @@ async function openHctPage(): Promise<CdpPage> {
   const target = resultPage ?? searchPage ?? fallback
   if (!target?.webSocketDebuggerUrl) throw new Error('新竹 Chrome 沒有可用分頁')
   await closeExtraPages(target.id)
+  await hideHctChrome()
   return CdpPage.connect(target.webSocketDebuggerUrl)
 }
 

@@ -34,7 +34,7 @@ async function queryByScraper(carrier: Carrier, trackingNumber: string): Promise
     return { delivered: res.delivered, statusText: res.statusText }
   }
   if (carrier === '新竹物流') {
-    // 新竹查貨頁對程式請求回 Cloudflare 驗證；家裡 Windows 改由專用 Chrome 查。
+    // 新竹查貨頁對程式請求回 Cloudflare 驗證；家裡 Windows 改由隱藏的專用 Chrome 查。
     const res =
       process.platform === 'win32' && process.env.HCT_QUERY_VIA_CHROME !== '0'
         ? await queryHctViaChrome(trackingNumber, Math.max(maxAttempts, 16))

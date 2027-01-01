@@ -1,5 +1,5 @@
 /**
- * 家裡 Windows 主機背景查物流（新竹改由專用 Chrome 查，避開查貨頁的 Cloudflare 驗證）。
+ * 家裡 Windows 主機背景查物流（新竹改由隱藏的專用 Chrome 查，避開查貨頁的 Cloudflare 驗證）。
  *
  * 流程：單號分類工具後端 /api/inbox/tracking-queue → 本機爬蟲 queryCarrierStatus
  *       → 單號分類工具後端 /api/inbox/tracking-report → 主控台存狀態、到貨提醒與推播。
@@ -11,6 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { config } from '../src/config.js'
 import { queryCarrierStatus } from '../src/lib/tracking-provider.js'
+import { shutdownHctChrome } from '../src/lib/tracking/hct-chrome.js'
 import { sleep } from '../src/lib/tracking/http-session.js'
 import { isTrackingFailureText } from '../src/lib/tracking/failure.js'
 
@@ -221,6 +222,13 @@ async function main(): Promise<number> {
     return 1
   } finally {
     clearTimeout(timer)
+    if (process.platform === 'win32') {
+      try {
+        await shutdownHctChrome()
+      } catch {
+        /* 關掉背景 Chrome 失敗不影響這次查詢結果 */
+      }
+    }
     releaseLock()
   }
 }
