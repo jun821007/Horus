@@ -1,5 +1,6 @@
 import type { Carrier } from './carrier.js'
 import { config } from '../config.js'
+import { queryHctViaChrome } from './tracking/hct-chrome.js'
 import { queryHctPublicTracking } from './tracking/hct-public.js'
 import { querySevenElevenTracking } from './tracking/seven-eleven.js'
 import { sleep } from './tracking/http-session.js'
@@ -33,7 +34,11 @@ async function queryByScraper(carrier: Carrier, trackingNumber: string): Promise
     return { delivered: res.delivered, statusText: res.statusText }
   }
   if (carrier === '新竹物流') {
-    const res = await queryHctPublicTracking(trackingNumber, maxAttempts)
+    // 新竹查貨頁對程式請求回 Cloudflare 驗證；家裡 Windows 改由隱藏的專用 Chrome 查。
+    const res =
+      process.platform === 'win32' && process.env.HCT_QUERY_VIA_CHROME !== '0'
+        ? await queryHctViaChrome(trackingNumber, Math.max(maxAttempts, 16))
+        : await queryHctPublicTracking(trackingNumber, maxAttempts)
     return { delivered: res.delivered, statusText: res.statusText }
   }
 
