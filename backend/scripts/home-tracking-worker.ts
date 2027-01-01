@@ -1,5 +1,5 @@
 /**
- * 家裡 Windows 主機背景查物流（家用 IP，避開 Railway 機房 IP 被新竹 403）。
+ * 家裡 Windows 主機背景查物流（新竹改由專用 Chrome 查，避開查貨頁的 Cloudflare 驗證）。
  *
  * 流程：單號分類工具後端 /api/inbox/tracking-queue → 本機爬蟲 queryCarrierStatus
  *       → 單號分類工具後端 /api/inbox/tracking-report → 主控台存狀態、到貨提醒與推播。

@@ -67,12 +67,12 @@ function pickLatestEvent(events: string[]): string | null {
   return real[0] ?? real[real.length - 1] ?? null
 }
 
-function parseHctResult(html: string, trackingNumber: string): ScrapeResult | null {
+export function parseHctResult(html: string, trackingNumber: string): ScrapeResult | null {
   const $ = cheerio.load(html)
   const text = $.text()
 
   if (isCaptchaError(html) || isCaptchaError(text)) return null
-  if (isNoData(text)) {
+  if (isNoData(text) || /請檢查您的查貨資料/.test(text)) {
     return { delivered: false, statusText: '查無貨態', events: [] }
   }
 
